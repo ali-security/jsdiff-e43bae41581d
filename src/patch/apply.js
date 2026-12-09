@@ -139,26 +139,54 @@ export function applyPatches(uniDiff, options) {
   }
 
   let currentIndex = 0;
-  function processIndex() {
-    let index = uniDiff[currentIndex++];
-    if (!index) {
-      return options.complete();
-    }
 
-    options.loadFile(index, function(err, data) {
-      if (err) {
-        return options.complete(err);
+  /**
+   * Repeatedly feed the next index (i.e. next StructuredPatch object) to options.loadFile and
+   * options.patched, waiting for options.patched to call the `callback` we give it as the last
+   * argument to signal that we should proceed to the next index.
+   *
+   * The complication is that we don't know whether `loadFile` and `patched` are sync or async, and
+   * need to support both possibilities, without growing the stack indefinitely in the sync case.
+   *
+   * To handle this, we attempt to use an ordinary loop to loop over the indexes, but check, at the
+   * end of each loop, whether the `callback` has been called yet. If it has not, then `patched`
+   * must be async, so we break out of the loop instead of continuing - and wait for `callback`
+   * call `process` again to resume processing.
+   */
+  function process() {
+    for (;;) {
+      if (currentIndex >= uniDiff.length) {
+        return options.complete();
       }
 
-      let updatedContent = applyPatch(data, index, options);
-      options.patched(index, updatedContent, function(err) {
+      let index = uniDiff[currentIndex++];
+      let synchronous = true;
+      let completedSynchronously = false;
+      options.loadFile(index, function(err, data) {
         if (err) {
           return options.complete(err);
         }
 
-        processIndex();
+        let updatedContent = applyPatch(data, index, options);
+        options.patched(index, updatedContent, function(err) {
+          if (err) {
+            return options.complete(err);
+          }
+
+          if (synchronous) {
+            completedSynchronously = true;
+          } else {
+            process();
+          }
+        });
       });
-    });
+
+      if (!completedSynchronously) {
+        synchronous = false;
+        return;
+      }
+    }
   }
-  processIndex();
+
+  process();
 }
