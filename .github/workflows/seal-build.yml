@@ -1,0 +1,29 @@
+name: seal-build
+on:
+  workflow_dispatch: {}
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '23'
+          cache: yarn
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile --ignore-engines
+      - name: Build lib/ and dist/ (release steps minus eslint)
+        run: |
+          yarn grunt clean babel exec:rollup
+          yarn grunt uglify
+      - name: Pack
+        run: |
+          rm -rf .github
+          yarn pack --filename diff-4.0.4.tgz
+          tar tzf diff-4.0.4.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diff-4.0.4
+          path: diff-4.0.4.tgz
+          if-no-files-found: error
